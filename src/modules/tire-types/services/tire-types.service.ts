@@ -1,12 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'crypto'
-import { RADIUS_LIMITS } from '../../../common/constants'
+import { PAGINATION_LIMITS, RADIUS_LIMITS } from '../../../common/constants'
 import { TireTypes } from '../../../entities/tire-type.entity'
 import { CreateTireTypeDto } from '../dto/create-tire-type.dto'
 import { LikeResponseDto } from '../dto/like-response.dto'
 import { LikeTireTypeDto } from '../dto/like-tire-type.dto'
 import { PublishTireTypeDto } from '../dto/publish-tire-type.dto'
 import { TireTypeFiltersDto } from '../dto/tire-type-filters.dto'
+import { TireTypePageResponseDto } from '../dto/tire-type-page-response.dto'
 import { TireTypeResponseDto } from '../dto/tire-type-response.dto'
 import { TypeORMTireTypeLikesRepository } from '../repositories/typeorm-tire-type-likes.repository'
 import { TypeORMTireTypesRepository } from '../repositories/typeorm-tire-types.repository'
@@ -73,13 +74,32 @@ export class TireTypesService {
 		return `${field}-${randomUUID()}.${types[file.mimetype]}`
 	}
 
-	async findAll(filters: TireTypeFiltersDto, userId: number | null): Promise<TireTypeResponseDto[]> {
+	async findAll(filters: TireTypeFiltersDto, userId: number | null): Promise<TireTypePageResponseDto> {
 		const radiusMin = filters.radiusMin ?? RADIUS_LIMITS.min
 		const radiusMax = filters.radiusMax ?? RADIUS_LIMITS.max
 		if (radiusMin > radiusMax) throw new BadRequestException('radiusMin не может быть больше radiusMax')
 
-		const tireTypes = await this.tireTypesRepository.findPublished(userId, radiusMin, radiusMax)
-		return await Promise.all(tireTypes.map((tireType) => this.toResponse(tireType, userId)))
+		const page = filters.page ?? 1
+		const limit = filters.limit ?? PAGINATION_LIMITS.defaultLimit
+		const offset = (page - 1) * limit
+
+		const { items, total } = await this.tireTypesRepository.findPublishedPage(userId, radiusMin, radiusMax, limit, offset)
+		return {
+			total,
+			page,
+			limit,
+			totalPages: Math.ceil(total / limit),
+			data: await Promise.all(items.map((tireType) => this.toResponse(tireType, userId))),
+		}
+	}
+
+	async findPublishedById(id: number, userId: number | null): Promise<TireTypeResponseDto | null> {
+		const tireType = await this.tireTypesRepository.findPublishedById(id, userId)
+		return tireType ? await this.toResponse(tireType, userId) : null
+	}
+
+	async findRandomPublishedIds(count: number, excludeIds: number[]): Promise<number[]> {
+		return await this.tireTypesRepository.findRandomPublishedIds(count, excludeIds)
 	}
 
 	async findFeedItem(id: number | undefined, next: boolean, userId: number | null): Promise<TireTypeResponseDto> {

@@ -9,6 +9,8 @@ import {
 	Post,
 	Put,
 	Query,
+	Req,
+	Res,
 	UploadedFiles,
 	UseGuards,
 	UseInterceptors,
@@ -27,33 +29,88 @@ import {
 	ApiTags,
 	ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
+import type { Request, Response } from 'express'
 import { memoryStorage } from 'multer'
-import { type AuthUser, CurrentUser } from '../../../common/auth-user'
+import { type AuthUser, CurrentUser, FEED_SESSION_COOKIE } from '../../../common/auth-user'
 import { OptionalIdPipe } from '../../../common/optional-id.pipe'
 import { OptionalSessionGuard, SessionGuard } from '../../session/session.guard'
 import { CreateTireTypeDto } from '../dto/create-tire-type.dto'
 import { FeedQueryDto } from '../dto/feed-query.dto'
+import { FeedSetItemResponseDto, FeedSetResponseDto } from '../dto/feed-set-response.dto'
 import { LikeResponseDto } from '../dto/like-response.dto'
 import { LikeTireTypeDto } from '../dto/like-tire-type.dto'
 import { PublishTireTypeDto } from '../dto/publish-tire-type.dto'
 import { TireTypeFiltersDto } from '../dto/tire-type-filters.dto'
+import { TireTypePageResponseDto } from '../dto/tire-type-page-response.dto'
 import { TireTypeResponseDto } from '../dto/tire-type-response.dto'
+import { FEED_SESSION_TTL_SEC, FeedSetService } from '../services/feed-set.service'
 import { type TireTypeFiles, TireTypesService } from '../services/tire-types.service'
 
 @ApiTags('tire_types')
 @Controller('tire_types')
 export class TireTypesController {
-	constructor(private readonly tireTypesService: TireTypesService) {}
+	constructor(
+		private readonly tireTypesService: TireTypesService,
+		private readonly feedSetService: FeedSetService,
+	) {}
+
+	private feedSessionId(req: Request, res: Response): string {
+		const existing = req.cookies?.[FEED_SESSION_COOKIE] as string | undefined
+		if (existing && /^[0-9a-f]{32}$/.test(existing)) return existing
+
+		const created = this.feedSetService.newSessionId()
+		res.cookie(FEED_SESSION_COOKIE, created, {
+			httpOnly: true,
+			sameSite: 'lax',
+			secure: process.env.NODE_ENV === 'production',
+			maxAge: FEED_SESSION_TTL_SEC * 1000,
+		})
+		return created
+	}
 
 	@Get()
 	@UseGuards(OptionalSessionGuard)
 	@ApiOperation({
-		summary: 'Список услуг с фильтром',
-		description: 'Публичный метод. Возвращает опубликованные услуги, фильтр по радиусу. С кукой дополнительно заполняет isLiked и isOwner.',
+		summary: 'Список услуг с фильтром и пагинацией',
+		description:
+			'Публичный метод. Возвращает страницу опубликованных услуг (page — номер страницы с 1, limit — размер, не более 100, по умолчанию 10), фильтр по радиусу. В ответе total — общее количество подходящих услуг. С кукой дополнительно заполняет isLiked и isOwner.',
 	})
-	@ApiOkResponse({ type: [TireTypeResponseDto] })
-	async getAllTireTypes(@Query() filters: TireTypeFiltersDto, @CurrentUser() user?: AuthUser): Promise<TireTypeResponseDto[]> {
+	@ApiOkResponse({ type: TireTypePageResponseDto })
+	async getAllTireTypes(@Query() filters: TireTypeFiltersDto, @CurrentUser() user?: AuthUser): Promise<TireTypePageResponseDto> {
 		return this.tireTypesService.findAll(filters, user?.id ?? null)
+	}
+
+	@Post('feed_set')
+	@HttpCode(200)
+	@UseGuards(OptionalSessionGuard)
+	@ApiOperation({
+		summary: 'Сформировать набор ленты в Redis',
+		description:
+			'Публичный метод, вызывается при загрузке приложения и после просмотра всего набора. Для гостевой сессии (кука feedSessionId, создаётся автоматически) в Redis сохраняется случайный набор из 100 неповторяющихся опубликованных услуг с порядковыми номерами. Новый набор не содержит карточек предыдущего.',
+	})
+	@ApiOkResponse({ type: FeedSetResponseDto })
+	@ApiNotFoundResponse({ description: 'Опубликованных услуг нет' })
+	async createFeedSet(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<FeedSetResponseDto> {
+		return this.feedSetService.create(this.feedSessionId(req, res))
+	}
+
+	@Get('feed_set/:position')
+	@UseGuards(OptionalSessionGuard)
+	@ApiOperation({
+		summary: 'Карточка набора ленты по порядковому номеру',
+		description:
+			'Публичный метод. Возвращает карточку с номером position (1…100) из набора ленты гостевой сессии в Redis. Если набора нет, он формируется. С кукой авторизации заполняет isLiked и isOwner.',
+	})
+	@ApiParam({ name: 'position', type: Number, description: 'Порядковый номер карточки в наборе, с 1' })
+	@ApiOkResponse({ type: FeedSetItemResponseDto })
+	@ApiNotFoundResponse({ description: 'Нет карточки с таким номером или она больше не опубликована' })
+	async getFeedSetItem(
+		@Param('position', ParseIntPipe) position: number,
+		@Req() req: Request,
+		@Res({ passthrough: true }) res: Response,
+		@CurrentUser() user?: AuthUser,
+	): Promise<FeedSetItemResponseDto> {
+		return this.feedSetService.getItem(this.feedSessionId(req, res), Math.max(1, position), user?.id ?? null)
 	}
 
 	@Get(['feed', 'feed/:id'])

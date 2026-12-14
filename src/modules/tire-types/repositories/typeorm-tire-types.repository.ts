@@ -16,12 +16,45 @@ export class TypeORMTireTypesRepository {
 		return query.leftJoinAndMapOne('t.myLike', 't.likes', 'myLike', 'myLike.userId = :userId', { userId })
 	}
 
-	async findPublished(userId: number | null, radiusMin: number, radiusMax: number): Promise<TireTypes[]> {
-		return await this.baseQuery(userId)
-			.where('t.status = :status', { status: 'published' })
-			.andWhere('t.radius BETWEEN :radiusMin AND :radiusMax', { radiusMin, radiusMax })
+	async findPublishedPage(
+		userId: number | null,
+		radiusMin: number,
+		radiusMax: number,
+		limit: number,
+		offset: number,
+	): Promise<{ items: TireTypes[]; total: number }> {
+		const filtered = () =>
+			this.repository
+				.createQueryBuilder('t')
+				.where('t.status = :status', { status: 'published' })
+				.andWhere('t.radius BETWEEN :radiusMin AND :radiusMax', { radiusMin, radiusMax })
+
+		const total = await filtered().getCount()
+		const pageIds: Array<{ id: number }> = await filtered()
+			.select('t.id', 'id')
+			.orderBy('t.id', 'ASC')
+			.offset(offset)
+			.limit(limit)
+			.getRawMany()
+		if (!pageIds.length) return { items: [], total }
+
+		const items = await this.baseQuery(userId)
+			.where('t.id IN (:...ids)', { ids: pageIds.map((row) => row.id) })
 			.orderBy('t.id', 'ASC')
 			.getMany()
+		return { items, total }
+	}
+
+	async findRandomPublishedIds(count: number, excludeIds: number[]): Promise<number[]> {
+		const query = this.repository
+			.createQueryBuilder('t')
+			.select('t.id', 'id')
+			.where('t.status = :status', { status: 'published' })
+			.orderBy('random()')
+			.limit(count)
+		if (excludeIds.length) query.andWhere('t.id NOT IN (:...excludeIds)', { excludeIds })
+		const rows: Array<{ id: number }> = await query.getRawMany()
+		return rows.map((row) => row.id)
 	}
 
 	async findPublishedById(id: number, userId: number | null): Promise<TireTypes | null> {

@@ -1,23 +1,21 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { randomBytes } from 'crypto'
 import { Redis } from 'ioredis'
 import { AuthUser } from '../../common/auth-user'
+import { REDIS_CLIENT } from '../redis/redis.module'
 
 const KEY_PREFIX = 'session:'
 
 @Injectable()
-export class SessionService implements OnModuleDestroy {
-	private readonly redis: Redis
+export class SessionService {
 	readonly ttlSec: number
 
-	constructor(config: ConfigService) {
+	constructor(
+		config: ConfigService,
+		@Inject(REDIS_CLIENT) private readonly redis: Redis,
+	) {
 		this.ttlSec = config.get<number>('SESSION_TTL_SEC', 3600)
-		this.redis = new Redis({
-			host: config.get<string>('REDIS_HOST', 'localhost'),
-			port: config.get<number>('REDIS_PORT', 6379),
-		})
-		this.redis.on('error', (error) => console.error('Redis session store error:', error.message))
 	}
 
 	async create(user: AuthUser): Promise<string> {
@@ -33,9 +31,5 @@ export class SessionService implements OnModuleDestroy {
 
 	async destroy(sessionId: string): Promise<void> {
 		await this.redis.del(KEY_PREFIX + sessionId)
-	}
-
-	async onModuleDestroy() {
-		await this.redis.quit()
 	}
 }

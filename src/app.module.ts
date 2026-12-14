@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { databaseOptions } from './database/database.options'
+import { RedisModule } from './modules/redis/redis.module'
 import { SessionModule } from './modules/session/session.module'
 import { TireTypesModule } from './modules/tire-types/tire-types.module'
 import { UsersModule } from './modules/users/users.module'
@@ -26,6 +27,7 @@ import { UsersModule } from './modules/users/users.module'
 				migrationsRun: true,
 			}),
 		}),
+		RedisModule,
 		SessionModule,
 		TireTypesModule,
 		UsersModule,

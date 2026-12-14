@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from 'typeorm'
+import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from 'typeorm'
 import { TireTypeLike } from './tire-type-like.entity'
 import { User } from './user.entity'
 
@@ -10,6 +10,7 @@ const numericTransformer = {
 }
 
 @Entity('tire_types')
+@Index('idx_tire_types_status_radius_id', ['status', 'radius', 'id'])
 export class TireTypes {
 	@PrimaryGeneratedColumn()
 	id: number
